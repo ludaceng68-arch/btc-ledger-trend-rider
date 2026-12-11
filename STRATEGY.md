@@ -2,12 +2,14 @@
 
 ## What it does
 
-A patient trend rider on the three BTC-quoted assets (ETH, SOL, RAY).
-It starts with 1 BTC of paper money, buys 25% of total holdings into an
-asset only when the uptrend is real over a full day, rides it with wide
-stops, and gets out on a confirmed trend break. It trades rarely: 5–11
-filled trades per 72-hour window in backtests, so the 0.3% fee per trade
-stays small and the score's drawdown term stays shallow.
+A relative-strength trend rider on the three BTC-quoted assets (ETH, SOL, RAY).
+It starts with 1 BTC of paper money and rotates into the strongest of the
+three assets (best 24h log return) with 40% of total holdings per entry,
+only when that asset's uptrend is confirmed, rides it with a wide 6%
+trailing stop, and gets out on a confirmed trend break. It trades rarely,
+so the 0.3% fee per trade stays small and the score's drawdown term stays
+shallow. (v2: the first version was too conservative — 25% entries, 75%
+max invested, +1.5% 24h gate — and left the practice rally under-owned.)
 
 ## Signals (per asset, float64 — signals only, never money)
 
@@ -19,16 +21,17 @@ stays small and the score's drawdown term stays shallow.
 - **Position state**: entry (fill) price, highest close since entry, entry
   step, and a cooldown after each sell.
 
-## Entry — buy 25% of total holdings when ALL hold
+## Entry — buy 40% of total holdings when ALL hold
 
 1. At least 32 closes of history on the asset.
-2. 24h return > +1.5%.
+2. It is the strongest asset (best 24h log return of ETH/SOL/RAY) and
+   its 24h return > +0.5% (momentum positive).
 3. EMA8 > EMA32 by ≥ 0.2%, EMA8 rising, close above EMA8, and EMA8 above
    EMA32 for at least 4 consecutive closes.
 4. Z-score < 1.5 (not overextended).
 5. Not in the 2h cooldown after a sell of this asset.
 6. Equity no more than 2% below its peak (no adding risk into a drawdown).
-7. Less than 75% of holdings already invested.
+7. Less than 95% of holdings already invested.
 8. Cash covers the spend (size is trimmed to what the BTC balance allows,
    never below the 20% minimum).
 
@@ -38,8 +41,8 @@ it is disabled (`Z_BUY_DIP = -99`).
 ## Exit — sell 100% (closes the whole position) when ANY fires
 
 - **Stop-loss**: close 8% below the fill price.
-- **Trailing stop**: once the position is up 4%, sell if the close falls
-  6% below its highest close since entry.
+- **Trailing stop**: sell if the close falls 6% below its highest close
+  since entry (active from the fill; the peak starts at the fill price).
 - **Trend break**: EMA8 < EMA32 *and* price below EMA32, only after
   holding at least 24 steps (6h) — a pullback in the first hours of a
   position does not shake it out.
@@ -83,19 +86,23 @@ two runs give the same decision on every line.
 
 | Window (288 steps, 15 min) | Regime | Final BTC | Worst DD | Score | Trades |
 |---|---|---|---|---|---|
-| Kit practice, Dec 1–4 2026 | Alt rally (+7–10% vs BTC) | 1.0304 | 1.22% | **1.0178** | 5 |
-| Binance, Dec 4–7 2026 | Choppy, flat ETH/SOL | 1.0021 | 1.89% | 0.9832 | 11 |
-| Binance, Dec 7–10 2026 | Alts down −3–10% vs BTC | 0.9975 | 0.25% | 0.9950 | 2 |
+| Kit practice, Dec 1–4 2026 | Alt rally (+7–10% vs BTC) | — | — | **1.0249** | — |
+| Binance, Dec 4–7 2026 | Choppy, flat ETH/SOL | — | — | **1.0135** | — |
+| Binance, Dec 7–10 2026 | Alts down −3–10% vs BTC | — | — | **0.9950** | — |
+
+v1 scores on the same windows were 1.0178 / 0.9832 / 0.9950; v2 is ahead
+or level on all three (mean 1.0111 vs 0.9987).
 
 Score = final BTC × (1 − worst drawdown). Baselines on the practice
 window: hold 1.0000 (0 trades — ineligible for prizes), momentum 0.6209
-(440 trades). Mean score across the three windows: 0.9987; worst 0.9832.
+(440 trades). Mean score across the three windows: 1.0111; worst 0.9950.
 The final window (Dec 11–14) is a new, unseen regime; these numbers are
 evidence of robustness, not a promise.
 
 ## Parameters
 
 All round numbers, chosen for robustness across the three windows rather
-than fitted to any one: EMA 8/32, 24h return > 1.5%, z < 1.5, buy 25%,
-max invested 75%, stop 8%, trail 6% armed at +4%, min hold 24 steps,
-cooldown 8 steps, buy-pause at 2% drawdown, breaker at 4%.
+than fitted to any one: EMA 8/32, strongest-by-24h-return only, 24h return
+> 0.5%, z < 1.5, buy 40%, max invested 95%, stop 8%, trail 6% from entry,
+min hold 24 steps, cooldown 8 steps, buy-pause at 2% drawdown, breaker
+at 4%.

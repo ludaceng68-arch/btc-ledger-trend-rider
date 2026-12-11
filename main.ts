@@ -3,14 +3,15 @@
 // Strategy (see STRATEGY.md for the full write-up):
 //   - Per asset (ETH, SOL, RAY vs BTC) track a fast/slow EMA (8 / 32 closes),
 //     the 24-hour log return, and a 48-close z-score of the log price.
-//   - Buy 25% of total holdings only when the trend is real over a day
-//     (24h return > +1.5%, EMA8 > EMA32 by a margin, EMA8 rising, price
-//     above EMA8, the crossover established for 4 closes) and the move is
-//     not overextended (z < 1.5). At most ~75% of holdings invested; no new
-//     buys while equity is >2% off its peak. No dip-buying: it lost in 2 of
-//     3 test windows.
+//   - Relative-strength rotation: buy 40% of total holdings only in the
+//     strongest of the three assets (best 24h log return) and only with the
+//     trend confirmed (24h return > +0.5%, EMA8 > EMA32 by a margin, EMA8
+//     rising, price above EMA8, the crossover established for 4 closes) and
+//     the move not overextended (z < 1.5). At most ~95% of holdings
+//     invested; no new buys while equity is >2% off its peak (drawdown
+//     brake). No dip-buying: it lost in 2 of 3 test windows.
 //   - Sell 100% on: an 8% stop-loss below the fill price, a 6% trailing stop
-//     once the position is up 4%, a confirmed trend break (EMA8 < EMA32 and
+//     from the highest close since entry, a confirmed trend break (EMA8 < EMA32 and
 //     price below EMA32, only after holding 6h), or a 4% portfolio drawdown
 //     breaker. A sell is followed by a 2h cooldown on that asset.
 //   - Eligibility safeguard: a prize needs at least one filled trade, so if
@@ -49,10 +50,10 @@ const WARMUP = 32; // closes of history before the first trade on an asset
 const EMA_FAST = 8; // ~2h
 const EMA_SLOW = 32; // ~8h
 const ZSCORE_WIN = 48; // ~12h
-const BUY_PCT = 25; // % of total holdings per entry
-const MAX_INVESTED_PCT = 75; // % of holdings allowed in positions
+const BUY_PCT = 40; // % of total holdings per entry
+const MAX_INVESTED_PCT = 95; // % of holdings allowed in positions
 const STOP_LOSS_PCT = 8; // % below the fill price
-const TRAIL_ARM_PCT = 4; // % gain that arms the trailing stop
+const TRAIL_ARM_PCT = 0; // trailing stop active from entry (peak starts at fill)
 const TRAIL_PCT = 6; // % below the peak once armed
 const Z_BUY_DIP = -99; // dip entries disabled: buying dips lost in 2 of 3 test windows
 const Z_BUY_MAX = 1.5; // do not chase an extended trend entry
@@ -303,8 +304,13 @@ function decide(line: string): object {
 
   // 24h log return: the trend must be real over a day, not just a 2–4h bounce.
   const ret24 = s.closes.length > 96 ? s.closes[s.closes.length - 1]! - s.closes[s.closes.length - 97]! : 0;
-  const trendUp =
-    ret24 > 0.015 &&
+  // Relative strength: only the strongest asset (best 24h log return) may
+  // be bought; weaker assets are never entered while a stronger one exists.
+  const strengthOf = (o: AssetState): number =>
+    o.closes.length > 96 ? o.closes[o.closes.length - 1]! - o.closes[o.closes.length - 97]! : -Infinity;
+  const strongest = [...assets.entries()].every(([a, o]) => a === assetName || strengthOf(o) <= strengthOf(s));
+  const trendUp = strongest &&
+    ret24 > 0.005 &&
     s.emaFast > s.emaSlow &&
     s.emaFast > s.emaFastPrev &&
     price > s.emaFast &&
@@ -312,7 +318,7 @@ function decide(line: string): object {
     s.trendStreak >= TREND_STREAK_MIN;
   const dip = z < Z_BUY_DIP && s.emaFast >= s.emaSlow * 0.995;
   if ((trendUp && z < Z_BUY_MAX) || dip) {
-    // Size: 25% of total holdings, trimmed only if cash cannot cover it.
+    // Size: 40% of total holdings, trimmed only if cash cannot cover it.
     // (pct must stay a whole number 20..100.)
     const waitingBuys = [...assets.values()].reduce((sum, a) => sum + (a.pending !== null && a.pending.side === 'buy' ? a.pending.amount : 0n), 0n);
     const affordablePct = Number(((btc - waitingBuys) * 100n) / e);
